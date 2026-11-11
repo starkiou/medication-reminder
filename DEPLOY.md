@@ -43,21 +43,15 @@ Facultatives, pour régler le suivi :
 | `PAUSE_DAYS` | `7` | Jours de pause ; `0` pour une prise continue |
 | `PACKS_PER_BOX` | `3` | Plaquettes par boîte |
 | `REMINDER_HOUR` | `21` | Heure du rappel (0 à 23) |
-| `BACKUP_HOUR` | `22` | Heure du rappel de secours ; `off` pour le désactiver |
 | `TIMEZONE` | `Europe/Paris` | Fuseau horaire des heures ci-dessus |
 
 Une valeur invalide fait échouer les endpoints avec une erreur explicite dans les journaux, au lieu d'être ignorée.
 
 ### 4. Jobs cron
 
-Sur [cron-job.org](https://cron-job.org), créer deux jobs quotidiens :
+Sur [cron-job.org](https://cron-job.org), créer un job quotidien qui appelle `https://<app>.vercel.app/api/cron` à l'heure de `REMINDER_HOUR`.
 
-| Job | URL | Heure |
-|---|---|---|
-| Rappel | `https://<app>.vercel.app/api/cron` | `REMINDER_HOUR` |
-| Rappel de secours | `https://<app>.vercel.app/api/cron-backup` | `BACKUP_HOUR` |
-
-Dans chaque job, régler le fuseau horaire sur celui de `TIMEZONE` et ajouter l'en-tête :
+Dans ce job, régler le fuseau horaire sur celui de `TIMEZONE` et ajouter l'en-tête :
 
 ```
 Authorization: Bearer <valeur de CRON_SECRET>
@@ -75,14 +69,24 @@ Ouvrir l'adresse de l'application. Sur iPhone, passer par Safari puis Partager >
 curl -H "Authorization: Bearer $CRON_SECRET" https://<app>.vercel.app/api/test-notification
 ```
 
-La notification du jour arrive immédiatement, sans tenir compte de l'heure. Ajouter `?backup=1` pour recevoir le rappel de secours.
+La notification du jour arrive immédiatement, sans tenir compte de l'heure.
+
+## Mettre à jour une installation qui avait le rappel de secours
+
+Les versions précédentes demandaient de confirmer chaque prise, envoyaient un rappel de secours sans confirmation et gardaient un historique. Après le déploiement :
+
+1. **cron-job.org** : supprimer le job qui appelle `/api/cron-backup`. L'endpoint n'existe plus et répondrait 404 chaque soir.
+2. **Vercel** : la variable `BACKUP_HOUR` peut être supprimée, elle n'est plus lue.
+3. **Supabase**, facultatif : les colonnes `missed_dates` et `confirmed_dates` ne servent plus. Pour effacer l'historique qu'elles contiennent, lancer la dernière ligne de [supabase.sql](supabase.sql).
+
+Le rappel du soir n'est pas touché : il part comme avant, avec le même job et le même secret.
 
 ## Mettre à jour une installation d'avant le code d'accès
 
 Les versions précédentes n'avaient pas de code d'accès et `CRON_SECRET` y était facultatif. **Faire ces étapes dans l'ordre, avant de déployer la nouvelle version**, sinon les rappels s'arrêtent :
 
 1. **Vercel** : ajouter `ACCESS_CODE`. Vérifier que `CRON_SECRET` existe, sinon l'ajouter.
-2. **cron-job.org** : vérifier que les deux jobs envoient bien l'en-tête `Authorization: Bearer <CRON_SECRET>`. Sans lui, les appels seront refusés et aucun rappel ne partira.
+2. **cron-job.org** : vérifier que le job du rappel envoie bien l'en-tête `Authorization: Bearer <CRON_SECRET>`. Sans lui, les appels seront refusés et aucun rappel ne partira.
 3. **Vercel** : pour garder les mêmes textes qu'avant, renseigner `MED_NAME`, `MED_DETAILS`, `MED_NOUN` et `MED_NOUN_FEMININE`.
 4. Déployer d'abord sur une préversion (une branche autre que `main`) et vérifier :
    - `curl https://<préversion>/api/state` répond 401 ;

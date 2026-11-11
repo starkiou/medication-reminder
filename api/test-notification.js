@@ -1,5 +1,5 @@
 const { getConfig } = require('../lib/config');
-const { computeState, getNotificationMessage, getBackupMessage, getTodayISO } = require('../lib/cycle');
+const { computeState, getNotificationMessage, getTodayISO } = require('../lib/cycle');
 const { getRow } = require('../lib/store');
 const { sendPush } = require('../lib/push');
 const { requireCronSecret } = require('../lib/auth');
@@ -10,7 +10,6 @@ const { now } = require('../lib/clock');
 // l'heure. Protégé par CRON_SECRET, envoyé dans l'en-tête Authorization (et non
 // dans l'URL, qui finit dans les journaux et l'historique du navigateur) :
 //   curl -H "Authorization: Bearer $CRON_SECRET" https://<app>/api/test-notification
-// Ajouter ?backup=1 pour recevoir le rappel de secours.
 module.exports = async function handler(req, res) {
   if (!requireCronSecret(req, res)) return;
 
@@ -27,7 +26,7 @@ module.exports = async function handler(req, res) {
     }
 
     const state = computeState(row.pack_start_date, row.pack_number_in_box, getTodayISO(config, now()), config);
-    const message = (req.query || {}).backup ? getBackupMessage(config) : getNotificationMessage(state, config);
+    const message = getNotificationMessage(state, config);
 
     const delivered = await sendPush(row.push_subscription, message);
     res.status(200).json({ ok: true, delivered, sent: message });

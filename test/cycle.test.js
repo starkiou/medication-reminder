@@ -9,9 +9,7 @@ const {
   getTodayISO,
   isReminderWindow,
   computeState,
-  getPhaseForDate,
   getNotificationMessage,
-  getBackupMessage,
   buildCycleDays,
 } = require('../lib/cycle');
 
@@ -88,31 +86,6 @@ test('recalculer depuis les valeurs effectives donne le même état', () => {
   const first = state(today, 2);
   const again = computeState(first.effectivePackStartDate, first.effectivePackNumberInBox, today, cfg);
   assert.deepEqual(again, first);
-});
-
-// ─── Historique : cohérence avec l'état courant ──────────────────────────────
-
-test('getPhaseForDate et computeState sont d\'accord sur 200 jours', () => {
-  for (let i = 0; i < 200; i++) {
-    const day = addDaysISO(START, i);
-    const s = state(day, 2);
-    const p = getPhaseForDate(START, 2, day, cfg);
-    assert.equal(p.cycleDay, s.cycleDay, `jour ${i}`);
-    assert.equal(p.phase, s.phase, `jour ${i}`);
-    assert.equal(p.packNumberInBox, s.packNumberInBox, `jour ${i}`);
-  }
-});
-
-test('getPhaseForDate remonte avant la date de départ', () => {
-  // La veille du départ est le dernier jour de pause de la plaquette précédente
-  const eve = getPhaseForDate(START, 1, addDaysISO(START, -1), cfg);
-  assert.equal(eve.cycleDay, 28);
-  assert.equal(eve.phase, 'pause');
-  assert.equal(eve.packNumberInBox, 3);
-
-  const lastPill = getPhaseForDate(START, 1, addDaysISO(START, -8), cfg);
-  assert.equal(lastPill.cycleDay, 21);
-  assert.equal(lastPill.phase, 'pill');
 });
 
 test('buildCycleDays décrit les 28 jours du cycle courant', () => {
@@ -209,10 +182,6 @@ test('le nom, le nom commun et son genre sont repris dans les phrases', () => {
   assert.equal(
     getNotificationMessage(state(addDaysISO(START, 27), 1, named), named).body,
     'Dernier jour de pause — tu reprends la pilule demain !'
-  );
-  assert.equal(
-    getBackupMessage(named).body,
-    "Tu n'as pas encore confirmé avoir pris ta pilule ce soir — n'oublie pas !"
   );
 });
 

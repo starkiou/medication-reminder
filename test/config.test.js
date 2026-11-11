@@ -3,19 +3,17 @@ const assert = require('node:assert/strict');
 
 const { loadConfig, publicConfig } = require('../lib/config');
 
-test('sans variable, le cycle est 21/7 avec rappels à 21h et 22h, heure de Paris', () => {
+test('sans variable, le cycle est 21/7 avec un rappel à 21h, heure de Paris', () => {
   const c = loadConfig({});
   assert.equal(c.pillDays, 21);
   assert.equal(c.pauseDays, 7);
   assert.equal(c.cycleLength, 28);
   assert.equal(c.packsPerBox, 3);
   assert.equal(c.reminderHour, 21);
-  assert.equal(c.backupHour, 22);
   assert.equal(c.timezone, 'Europe/Paris');
   assert.equal(c.medName, null);
   assert.deepEqual(c.medDetails, []);
   assert.equal(c.yours, 'ton traitement');
-  assert.equal(c.mine, 'mon traitement');
   assert.equal(c.the, 'le traitement');
 });
 
@@ -25,7 +23,6 @@ test('les variables remplacent les valeurs par défaut', () => {
     PAUSE_DAYS: '4',
     PACKS_PER_BOX: '1',
     REMINDER_HOUR: '8',
-    BACKUP_HOUR: 'off',
     TIMEZONE: 'America/Montreal',
     MED_NAME: 'Exemplix',
     MED_DETAILS: 'Dosage 1 mg | 1 plaquette de 24 comprimés',
@@ -34,12 +31,10 @@ test('les variables remplacent les valeurs par défaut', () => {
   });
   assert.equal(c.cycleLength, 28);
   assert.equal(c.reminderHour, 8);
-  assert.equal(c.backupHour, null);
   assert.equal(c.timezone, 'America/Montreal');
   assert.equal(c.medName, 'Exemplix');
   assert.deepEqual(c.medDetails, ['Dosage 1 mg', '1 plaquette de 24 comprimés']);
   assert.equal(c.yours, 'ta pilule');
-  assert.equal(c.mine, 'ma pilule');
   assert.equal(c.the, 'la pilule');
 });
 
@@ -59,6 +54,6 @@ test('la configuration envoyée à l\'interface ne contient pas le fuseau ni de 
   assert.equal('timezone' in shared, false);
   assert.deepEqual(
     Object.keys(shared).sort(),
-    ['backupHour', 'cycleLength', 'medDetails', 'medName', 'mine', 'packsPerBox', 'pauseDays', 'pillDays', 'reminderHour', 'the', 'yours']
+    ['cycleLength', 'medDetails', 'medName', 'packsPerBox', 'pauseDays', 'pillDays', 'reminderHour', 'the', 'yours']
   );
 });

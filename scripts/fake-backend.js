@@ -34,8 +34,6 @@ function createFakeSupabase(initialRow = null) {
         },
         upsert(fields) {
           db.row = {
-            missed_dates: [],
-            confirmed_dates: [],
             push_subscription: null,
             created_at: new Date().toISOString(),
             ...(db.row || {}),

@@ -5,8 +5,7 @@ Une application web installable sur téléphone (PWA) pour suivre un traitement 
 Je l'ai écrite pour un proche qui ne trouvait pas d'application qui lui convenait, et elle sert tous les jours depuis l'été 2026.
 
 <p>
-  <img src="docs/ecran-principal.jpg" alt="Écran principal : jour du cycle, comprimés restants, bouton de confirmation" width="260">
-  <img src="docs/historique.jpg" alt="Historique des prises, des pauses et des oublis" width="260">
+  <img src="docs/ecran-principal.jpg" alt="Écran principal : jour du cycle, comprimés restants, date de reprise" width="260">
   <img src="docs/code-acces.jpg" alt="Écran du code d'accès" width="260">
 </p>
 
@@ -14,11 +13,11 @@ Je l'ai écrite pour un proche qui ne trouvait pas d'application qui lui convena
 
 - Elle affiche où on en est : jour du cycle, plaquette en cours, comprimés restants, date de reprise pendant la pause.
 - Elle envoie une notification chaque soir à heure fixe, même téléphone verrouillé.
-- Elle envoie un rappel de secours une heure plus tard si la prise n'a pas été confirmée.
 - Elle prévient qu'il faut racheter une boîte pendant la pause de la dernière plaquette.
-- Elle garde l'historique des prises confirmées, des pauses et des oublis. Une prise ni confirmée ni signalée comme oubliée y apparaît comme « non confirmée », et chaque journée se corrige après coup d'un appui.
 
-Le cycle, les heures de rappel et le nom du médicament se règlent par configuration. Par défaut, aucun nom de médicament n'apparaît nulle part.
+Une première version demandait de confirmer chaque prise dans l'application, relançait une heure plus tard sans confirmation et gardait un historique des prises. À l'usage, la notification du soir suffisait : la confirmation était devenue une corvée, et je l'ai retirée avec l'historique et le rappel de secours.
+
+Le cycle, l'heure du rappel et le nom du médicament se règlent par configuration. Par défaut, aucun nom de médicament n'apparaît nulle part.
 
 ## Comment c'est fait
 
@@ -40,7 +39,7 @@ Service de push            cron-job.org
 
 ## Les problèmes que j'ai dû résoudre
 
-**Le rappel doit partir à 21h, été comme hiver.** Un cron se programme en heure fixe, alors que 21h à Paris correspond à 20h UTC en hiver et 19h UTC en été. Le serveur vérifie donc lui-même l'heure dans le fuseau configuré avant d'envoyer, et le jour courant est toujours calculé dans ce fuseau, jamais en UTC. Sans ça, une prise confirmée à minuit et demi serait rangée dans la veille.
+**Le rappel doit partir à 21h, été comme hiver.** Un cron se programme en heure fixe, alors que 21h à Paris correspond à 20h UTC en hiver et 19h UTC en été. Le serveur vérifie donc lui-même l'heure dans le fuseau configuré avant d'envoyer, et le jour courant est toujours calculé dans ce fuseau, jamais en UTC. Sans ça, le rappel de 21h en été annoncerait parfois le jour du cycle de la veille ou du lendemain.
 
 **Un cron externe n'est pas ponctuel à la seconde.** Un appel arrivé à 20:59:58 était ignoré parce qu'il n'était « pas 21h », et aucun rappel ne partait ce soir-là. Le serveur accepte maintenant les cinq minutes qui précèdent l'heure visée.
 
@@ -58,11 +57,11 @@ Service de push            cron-job.org
 npm test
 ```
 
-Les 64 tests tournent avec le lanceur intégré à Node, sans dépendance à installer. Ils couvrent :
+Les 50 tests tournent avec le lanceur intégré à Node, sans dépendance à installer. Ils couvrent :
 
 - le cycle : changement de plaquette et de boîte, rattrapage après plusieurs cycles, autres durées (24/4, prise continue) ;
 - les dates : fins de mois, 29 février, heure d'été, jour du changement d'heure ;
-- l'API : contrôle d'accès, validation des entrées, envoi et non-envoi des rappels selon l'heure et l'état, abonnement expiré, pannes.
+- l'API : contrôle d'accès, validation des entrées, envoi et non-envoi du rappel selon l'heure, abonnement expiré, pannes.
 
 Les endpoints sont testés avec une base en mémoire et des notifications simulées ([scripts/fake-backend.js](scripts/fake-backend.js)).
 

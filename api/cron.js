@@ -43,12 +43,6 @@ module.exports = async function handler(req, res) {
       });
     }
 
-    // Prise déjà confirmée aujourd'hui : inutile de relancer.
-    if (state.phase === 'pill' && (row.confirmed_dates || []).includes(todayISO)) {
-      res.status(200).json({ skipped: true, reason: "déjà confirmé aujourd'hui" });
-      return;
-    }
-
     const delivered = await sendPush(row.push_subscription, getNotificationMessage(state, config));
     res.status(200).json({ ok: true, delivered });
   } catch (err) {

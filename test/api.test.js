@@ -7,10 +7,8 @@ const { setPushSender } = require('../lib/push');
 const { setNow } = require('../lib/clock');
 
 const stateHandler = require('../api/state');
-const historyHandler = require('../api/history');
 const subscribeHandler = require('../api/subscribe');
 const cronHandler = require('../api/cron');
-const backupHandler = require('../api/cron-backup');
 const testNotificationHandler = require('../api/test-notification');
 
 const ACCESS = { 'X-Access-Code': 'code-de-test' };
@@ -19,7 +17,6 @@ const SUBSCRIPTION = { endpoint: 'https://push.example.com/abc', keys: { p256dh:
 
 // 14 janvier 2026 : 21h à Paris = 20h UTC (heure d'hiver)
 const AT_21H = '2026-01-14T20:00:00Z';
-const AT_22H = '2026-01-14T21:00:00Z';
 const AT_NOON = '2026-01-14T11:00:00Z';
 
 let db;
@@ -33,8 +30,6 @@ function onboardedRow(extra = {}) {
     id: 1,
     pack_start_date: '2026-01-05',
     pack_number_in_box: 1,
-    missed_dates: [],
-    confirmed_dates: [],
     push_subscription: SUBSCRIPTION,
     created_at: '2026-01-05T10:00:00Z',
     ...extra,
@@ -69,7 +64,7 @@ afterEach(() => {
 
 test('sans code d\'accès, aucun endpoint de l\'application ne répond', async () => {
   useDb(onboardedRow());
-  for (const handler of [stateHandler, historyHandler, subscribeHandler]) {
+  for (const handler of [stateHandler, subscribeHandler]) {
     assert.equal((await call(handler)).status, 401);
     assert.equal((await call(handler, { headers: { 'X-Access-Code': 'mauvais' } })).status, 401);
   }
@@ -82,13 +77,17 @@ test('un mauvais code ne permet ni de lire ni de modifier le suivi', async () =>
   const read = await call(stateHandler, { headers: wrong });
   assert.deepEqual(read.body, { error: 'Non autorisé' });
 
-  await call(stateHandler, { method: 'POST', headers: wrong, body: { action: 'confirm_taken_today' } });
+  await call(stateHandler, {
+    method: 'POST',
+    headers: wrong,
+    body: { action: 'update_pack_start', packStartDate: '2026-01-10', packNumberInBox: 2 },
+  });
   await call(subscribeHandler, {
     method: 'POST',
     headers: wrong,
     body: { subscription: { endpoint: 'https://pirate.example.com' }, packStartDate: '2026-01-01', packNumberInBox: 1 },
   });
-  assert.deepEqual(stored.row.confirmed_dates, []);
+  assert.equal(stored.row.pack_start_date, '2026-01-05');
   assert.deepEqual(stored.row.push_subscription, SUBSCRIPTION);
 });
 
@@ -102,7 +101,7 @@ test('si ACCESS_CODE n\'est pas configuré, l\'accès est refusé plutôt qu\'ou
 test('les endpoints de cron exigent CRON_SECRET', async () => {
   useDb(onboardedRow());
   setNow(AT_21H);
-  for (const handler of [cronHandler, backupHandler, testNotificationHandler]) {
+  for (const handler of [cronHandler, testNotificationHandler]) {
     assert.equal((await call(handler)).status, 401);
     assert.equal((await call(handler, { headers: { Authorization: 'Bearer faux' } })).status, 401);
     // le code de l'application ne sert pas de secret de cron
@@ -130,29 +129,11 @@ test('l\'état décrit le jour du cycle et les 28 jours de l\'anneau', async () 
   assert.equal(res.body.cycleDay, 10);
   assert.equal(res.body.phase, 'pill');
   assert.equal(res.body.pillsRemainingInPack, 12);
-  assert.equal(res.body.confirmedToday, false);
   assert.equal(res.body.hasPushSubscription, true);
   assert.equal(res.body.days.length, 28);
   assert.equal(res.body.days[9].status, 'today');
   // l'abonnement push lui-même n'est jamais renvoyé au client
   assert.equal(JSON.stringify(res.body).includes('push.example.com'), false);
-});
-
-test('confirmer la prise l\'enregistre pour aujourd\'hui, une seule fois', async () => {
-  const stored = useDb(onboardedRow());
-  const confirm = { method: 'POST', headers: ACCESS, body: { action: 'confirm_taken_today' } };
-  assert.equal((await call(stateHandler, confirm)).status, 200);
-  await call(stateHandler, confirm);
-  assert.deepEqual(stored.row.confirmed_dates, ['2026-01-14']);
-  assert.equal((await call(stateHandler, { headers: ACCESS })).body.confirmedToday, true);
-});
-
-test('« j\'ai oublié hier » note la veille, à la date de Paris', async () => {
-  const stored = useDb(onboardedRow());
-  // 00h30 à Paris le 15 : UTC est encore le 14, mais la veille est bien le 14
-  setNow('2026-01-14T23:30:00Z');
-  await call(stateHandler, { method: 'POST', headers: ACCESS, body: { action: 'mark_forgot_yesterday' } });
-  assert.deepEqual(stored.row.missed_dates, ['2026-01-14']);
 });
 
 test('modifier la date de départ refuse les valeurs invalides', async () => {
@@ -171,60 +152,8 @@ test('modifier la date de départ refuse les valeurs invalides', async () => {
   assert.equal(stored.row.pack_number_in_box, 2);
 });
 
-test('une journée passée se corrige depuis l\'historique', async () => {
-  const stored = useDb(onboardedRow());
-  const set = (date, status) => call(stateHandler, { method: 'POST', headers: ACCESS, body: { action: 'set_day_status', date, status } });
-
-  assert.equal((await set('2026-01-10', 'taken')).status, 200);
-  assert.deepEqual(stored.row.confirmed_dates, ['2026-01-10']);
-
-  // la même journée passe en « oubliée » : elle n'est plus comptée comme prise
-  assert.equal((await set('2026-01-10', 'missed')).status, 200);
-  assert.deepEqual(stored.row.confirmed_dates, []);
-  assert.deepEqual(stored.row.missed_dates, ['2026-01-10']);
-
-  // puis on efface l'information
-  assert.equal((await set('2026-01-10', 'unknown')).status, 200);
-  assert.deepEqual(stored.row.confirmed_dates, []);
-  assert.deepEqual(stored.row.missed_dates, []);
-
-  // corriger une journée ne touche pas aux autres
-  await set('2026-01-09', 'taken');
-  await set('2026-01-11', 'missed');
-  await set('2026-01-10', 'taken');
-  assert.deepEqual(stored.row.confirmed_dates.sort(), ['2026-01-09', '2026-01-10']);
-  assert.deepEqual(stored.row.missed_dates, ['2026-01-11']);
-});
-
-test('on ne peut corriger ni le futur, ni avant le début du suivi, ni un jour de pause', async () => {
-  const stored = useDb(onboardedRow());
-  const set = (date, status) => call(stateHandler, { method: 'POST', headers: ACCESS, body: { action: 'set_day_status', date, status } });
-
-  assert.equal((await set('2026-01-15', 'taken')).status, 400); // demain
-  assert.equal((await set('2026-01-04', 'taken')).status, 400); // veille de la création du suivi
-  assert.equal((await set('2026-01-10', 'peut-être')).status, 400);
-  assert.equal((await set('10/01/2026', 'taken')).status, 400);
-  assert.equal((await set(undefined, 'taken')).status, 400);
-  assert.equal((await set('2026-01-14', 'taken')).status, 200); // aujourd'hui est autorisé
-
-  setNow('2026-02-01T11:00:00Z'); // le 27 janvier était un jour de pause
-  assert.equal((await set('2026-01-27', 'taken')).status, 400);
-  assert.deepEqual(stored.row.confirmed_dates, ['2026-01-14']);
-});
-
-test('confirmer aujourd\'hui annule un oubli noté par erreur, et inversement', async () => {
-  const stored = useDb(onboardedRow({ missed_dates: ['2026-01-14'], confirmed_dates: ['2026-01-13'] }));
-  await call(stateHandler, { method: 'POST', headers: ACCESS, body: { action: 'confirm_taken_today' } });
-  assert.deepEqual(stored.row.missed_dates, []);
-  assert.deepEqual(stored.row.confirmed_dates.sort(), ['2026-01-13', '2026-01-14']);
-
-  await call(stateHandler, { method: 'POST', headers: ACCESS, body: { action: 'mark_forgot_yesterday' } });
-  assert.deepEqual(stored.row.missed_dates, ['2026-01-13']);
-  assert.deepEqual(stored.row.confirmed_dates, ['2026-01-14']);
-});
-
 test('une action sur un suivi pas encore configuré est signalée, pas avalée', async () => {
-  const res = await call(stateHandler, { method: 'POST', headers: ACCESS, body: { action: 'confirm_taken_today' } });
+  const res = await call(stateHandler, { method: 'POST', headers: ACCESS, body: { action: 'update_pack_start', packStartDate: '2026-01-10', packNumberInBox: 1 } });
   assert.equal(res.status, 409);
 });
 
@@ -250,8 +179,8 @@ test('s\'abonner crée le suivi avec la plaquette en cours', async () => {
   assert.deepEqual(stored.row.push_subscription, SUBSCRIPTION);
 });
 
-test('se réabonner garde l\'historique des oublis et des confirmations', async () => {
-  const stored = useDb(onboardedRow({ missed_dates: ['2026-01-08'], confirmed_dates: ['2026-01-09'] }));
+test('se réabonner remplace l\'abonnement de l\'appareil précédent', async () => {
+  const stored = useDb(onboardedRow());
   const replacement = { endpoint: 'https://push.example.com/nouveau' };
   await call(subscribeHandler, {
     method: 'POST',
@@ -259,8 +188,7 @@ test('se réabonner garde l\'historique des oublis et des confirmations', async 
     body: { subscription: replacement, packStartDate: '2026-01-05', packNumberInBox: 1 },
   });
   assert.deepEqual(stored.row.push_subscription, replacement);
-  assert.deepEqual(stored.row.missed_dates, ['2026-01-08']);
-  assert.deepEqual(stored.row.confirmed_dates, ['2026-01-09']);
+  assert.equal(stored.row.pack_start_date, '2026-01-05');
 });
 
 test('un abonnement ou une plaquette invalides sont refusés', async () => {
@@ -278,61 +206,6 @@ test('un abonnement ou une plaquette invalides sont refusés', async () => {
   assert.equal((await call(subscribeHandler, { headers: ACCESS })).status, 405);
 });
 
-// ─── /api/history ────────────────────────────────────────────────────────────
-
-test('l\'historique part de la création du suivi et marque les oublis', async () => {
-  useDb(onboardedRow({ missed_dates: ['2026-01-08'] }));
-  const res = await call(historyHandler, { headers: ACCESS });
-  assert.equal(res.body.startDate, '2026-01-05');
-  assert.equal(res.body.days.length, 10); // du 5 au 14 inclus
-  assert.equal(res.body.days[0].date, '2026-01-05');
-  assert.equal(res.body.days[9].date, '2026-01-14');
-  assert.equal(res.body.days[9].isToday, true);
-  assert.equal(res.body.days[3].missed, true);
-  assert.equal(res.body.days.filter((d) => d.missed).length, 1);
-  assert.equal(res.body.days.filter((d) => d.confirmed).length, 0);
-  assert.ok(res.body.days.every((d) => d.phase === 'pill'));
-});
-
-test('l\'historique distingue les prises confirmées de celles qui ne le sont pas', async () => {
-  useDb(onboardedRow({ confirmed_dates: ['2026-01-12', '2026-01-13'], missed_dates: ['2026-01-08'] }));
-  const days = (await call(historyHandler, { headers: ACCESS })).body.days;
-  const byDate = Object.fromEntries(days.map((d) => [d.date, d]));
-  assert.equal(byDate['2026-01-13'].confirmed, true);
-  assert.equal(byDate['2026-01-12'].confirmed, true);
-  assert.equal(byDate['2026-01-11'].confirmed, false); // ni confirmée ni oubliée
-  assert.equal(byDate['2026-01-08'].confirmed, false);
-  assert.equal(byDate['2026-01-08'].missed, true);
-  assert.equal(byDate['2026-01-14'].confirmed, false); // aujourd'hui, pas encore prise
-
-  // Confirmer aujourd'hui se voit aussitôt dans l'historique
-  await call(stateHandler, { method: 'POST', headers: ACCESS, body: { action: 'confirm_taken_today' } });
-  const after = (await call(historyHandler, { headers: ACCESS })).body.days;
-  assert.equal(after[after.length - 1].confirmed, true);
-});
-
-test('l\'historique est limité à 365 jours et au nombre demandé', async () => {
-  useDb(onboardedRow({ created_at: '2020-01-01T10:00:00Z' }));
-  assert.equal((await call(historyHandler, { headers: ACCESS })).body.days.length, 365);
-  assert.equal((await call(historyHandler, { headers: ACCESS, query: { days: '7' } })).body.days.length, 7);
-  assert.equal((await call(historyHandler, { headers: ACCESS, query: { days: '-3' } })).body.days.length, 1);
-  assert.equal((await call(historyHandler, { headers: ACCESS, query: { days: 'abc' } })).body.days.length, 365);
-});
-
-test('l\'historique traverse la pause et le changement de plaquette', async () => {
-  // Suivi créé le 5 janvier, consulté le 4 février (31e jour) : 21 prises, 7 pauses, 3 prises
-  useDb(onboardedRow());
-  setNow('2026-02-04T11:00:00Z');
-  const days = (await call(historyHandler, { headers: ACCESS })).body.days;
-  assert.equal(days.length, 31);
-  assert.equal(days.filter((d) => d.phase === 'pause').length, 7);
-  assert.equal(days[20].phase, 'pill');
-  assert.equal(days[21].phase, 'pause');
-  assert.equal(days[28].phase, 'pill');
-  assert.equal(days[27].packNumberInBox, 1);
-  assert.equal(days[28].packNumberInBox, 2);
-});
-
 // ─── /api/cron : rappel principal ────────────────────────────────────────────
 
 test('à 21h, le rappel du jour est envoyé', async () => {
@@ -347,7 +220,7 @@ test('à 21h, le rappel du jour est envoyé', async () => {
 
 test('en dehors de 21h, rien n\'est envoyé', async () => {
   useDb(onboardedRow());
-  for (const time of [AT_NOON, AT_22H, '2026-01-14T19:30:00Z']) {
+  for (const time of [AT_NOON, '2026-01-14T21:00:00Z', '2026-01-14T19:30:00Z']) {
     setNow(time);
     const res = await call(cronHandler, { headers: CRON });
     assert.equal(res.body.skipped, true, time);
@@ -355,18 +228,16 @@ test('en dehors de 21h, rien n\'est envoyé', async () => {
   assert.equal(sent.length, 0);
 });
 
-test('si la prise est déjà confirmée, le rappel de 21h n\'est pas envoyé', async () => {
-  useDb(onboardedRow({ confirmed_dates: ['2026-01-14'] }));
-  setNow(AT_21H);
-  assert.equal((await call(cronHandler, { headers: CRON })).body.skipped, true);
-  assert.equal(sent.length, 0);
-});
-
-test('une confirmation de la veille n\'empêche pas le rappel du jour', async () => {
-  useDb(onboardedRow({ confirmed_dates: ['2026-01-13'] }));
-  setNow(AT_21H);
-  await call(cronHandler, { headers: CRON });
-  assert.equal(sent.length, 1);
+test('le rappel part chaque soir, sans rien attendre de l\'application', async () => {
+  useDb(onboardedRow());
+  for (const time of [AT_21H, '2026-01-15T20:00:00Z', '2026-01-16T20:00:00Z']) {
+    setNow(time);
+    await call(cronHandler, { headers: CRON });
+  }
+  assert.deepEqual(
+    sent.map((s) => s.message.body),
+    ['Jour 10/21 — prends ton traitement', 'Jour 11/21 — prends ton traitement', 'Jour 12/21 — prends ton traitement']
+  );
 });
 
 test('pendant la pause, le rappel de 21h annonce la pause', async () => {
@@ -422,30 +293,6 @@ test('une panne du service de push renvoie une erreur sans détail', async () =>
   assert.equal(logged.length, 1); // le détail part dans les journaux du serveur
 });
 
-// ─── /api/cron-backup : rappel de secours ────────────────────────────────────
-
-test('à 22h, le rappel de secours part si la prise n\'est pas confirmée', async () => {
-  useDb(onboardedRow());
-  setNow(AT_22H);
-  const res = await call(backupHandler, { headers: CRON });
-  assert.deepEqual(res.body, { ok: true, delivered: true });
-  assert.equal(sent[0].message.title, 'Rappel de secours 🌸');
-});
-
-test('le rappel de secours ne part ni si la prise est confirmée, ni pendant la pause, ni hors de 22h', async () => {
-  useDb(onboardedRow({ confirmed_dates: ['2026-01-14'] }));
-  setNow(AT_22H);
-  assert.equal((await call(backupHandler, { headers: CRON })).body.skipped, true);
-
-  useDb(onboardedRow());
-  setNow('2026-01-27T21:00:00Z'); // 22h un jour de pause
-  assert.equal((await call(backupHandler, { headers: CRON })).body.skipped, true);
-
-  setNow(AT_21H);
-  assert.equal((await call(backupHandler, { headers: CRON })).body.skipped, true);
-  assert.equal(sent.length, 0);
-});
-
 // ─── /api/test-notification ──────────────────────────────────────────────────
 
 test('la notification de test part à n\'importe quelle heure', async () => {
@@ -455,8 +302,6 @@ test('la notification de test part à n\'importe quelle heure', async () => {
   assert.equal(res.body.ok, true);
   assert.equal(sent[0].message.body, 'Jour 10/21 — prends ton traitement');
 
-  await call(testNotificationHandler, { headers: CRON, query: { backup: '1' } });
-  assert.equal(sent[1].message.title, 'Rappel de secours 🌸');
 });
 
 test('le secret passé dans l\'URL n\'est plus accepté', async () => {
