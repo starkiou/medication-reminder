@@ -4,7 +4,7 @@
 
 ### 1. Base de données
 
-Créer un projet [Supabase](https://supabase.com), puis exécuter [supabase.sql](supabase.sql) dans l'éditeur SQL. Le script crée la table `app_state`.
+Créer un projet [Supabase](https://supabase.com), puis exécuter [supabase.sql](supabase.sql) dans l'éditeur SQL. Le script crée la table `app_state` et y active la Row-Level Security sans aucune règle : la clé publique `anon` n'a ainsi accès à rien, seul le serveur peut lire et écrire.
 
 Noter l'URL du projet et la clé `service_role` (Project Settings > API). Cette clé contourne toutes les règles d'accès de Supabase : elle ne doit jamais se retrouver dans le code ni dans le navigateur, seulement dans les variables d'environnement du serveur.
 
@@ -70,6 +70,16 @@ curl -H "Authorization: Bearer $CRON_SECRET" https://<app>.vercel.app/api/test-n
 ```
 
 La notification du jour arrive immédiatement, sans tenir compte de l'heure.
+
+## Mettre à jour une installation où la RLS n'est pas activée
+
+Les versions précédentes de [supabase.sql](supabase.sql) n'activaient pas la Row-Level Security. Sans elle, n'importe qui connaissant l'URL du projet peut lire, modifier ou supprimer la table avec la clé publique, et Supabase envoie chaque semaine l'alerte `rls_disabled_in_public`. Dans l'éditeur SQL :
+
+```sql
+alter table app_state enable row level security;
+```
+
+Aucune règle n'est à ajouter : le serveur utilise la clé `service_role`, qui contourne la RLS. Si l'application ne charge plus ses données ensuite, la variable `SUPABASE_SERVICE_KEY` contient la clé `anon` au lieu de la clé `service_role`.
 
 ## Mettre à jour une installation qui avait le rappel de secours
 

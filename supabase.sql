@@ -9,6 +9,10 @@ create table if not exists app_state (
   updated_at timestamptz not null default now()
 );
 
+-- RLS activée sans aucune policy : la clé publique (anon) n'a accès à rien.
+-- Le serveur utilise la clé service_role, qui contourne la RLS, donc l'app fonctionne normalement.
+alter table app_state enable row level security;
+
 -- Ligne unique (le suivi concerne une seule personne) : à ajuster si besoin avant le premier lancement
 insert into app_state (id, pack_start_date, pack_number_in_box)
 values (1, current_date, 1)
